@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <functional>
+#include <cstdio>
 
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -48,6 +50,20 @@ public:
     this->declare_parameter<std::string>("planning_group", "manipulator");
     this->get_parameter("planning_group", planning_group_);
     RCLCPP_INFO(this->get_logger(), "Planning group: %s", planning_group_.c_str());
+
+    // swing の移動量チェック
+    //   プラン中に swing_joint が動く幅（最大−最小）が max_swing_range_deg を超えたら、そのプランを棄却する。
+    //   近回りのプランなら 180 度を超えないため、逆回り（ほぼ 1 周）のプランを弾ける。
+    //   max_swing_range_deg <= 0 でチェック無効。
+    this->declare_parameter<std::string>("swing_joint_name", "swing_joint");
+    this->declare_parameter<double>("max_swing_range_deg", 180.0);
+    this->declare_parameter<int>("max_replan_attempts", 3);
+    this->get_parameter("swing_joint_name", swing_joint_name_);
+    this->get_parameter("max_swing_range_deg", max_swing_range_deg_);
+    this->get_parameter("max_replan_attempts", max_replan_attempts_);
+    RCLCPP_INFO(this->get_logger(), "Swing range check: joint=%s, max=%.1f deg, max_replan_attempts=%d%s",
+                swing_joint_name_.c_str(), max_swing_range_deg_, max_replan_attempts_,
+                max_swing_range_deg_ > 0.0 ? "" : " (disabled)");
 
     // MoveGroupInterface用の専用ノードを作成
     rclcpp::NodeOptions node_options;
@@ -153,6 +169,13 @@ private:
   int current_num_planning_attempts_{10};
   std::string current_planner_id_;
   std::string current_planning_pipeline_id_;
+
+  // swing の移動量チェック
+  std::string swing_joint_name_{"swing_joint"};
+  double max_swing_range_deg_{180.0};
+  int max_replan_attempts_{3};
+
+  enum class PlanCheckResult { OK, PLAN_FAILED, SWING_REJECTED, CANCELED };
 
   // サービスサーバー
   rclcpp::Service<TmsRpExcavatorParamGet>::SharedPtr param_get_service_;
@@ -325,11 +348,16 @@ private:
       publish_fb("planning", 0.50f);
 
       moveit::planning_interface::MoveGroupInterface::Plan plan;
-      auto plan_res = move_group_->plan(plan);
-      if (cancel_if_needed()) return;
-      
-      if (plan_res != moveit::core::MoveItErrorCode::SUCCESS) {
+      moveit::core::MoveItErrorCode plan_res;
+      const auto check = planWithSwingCheck(plan, plan_res, cancel_if_needed);
+      if (check == PlanCheckResult::CANCELED) return;
+      if (check == PlanCheckResult::PLAN_FAILED) {
         finish(false, plan_res.val, "Planning to pose failed.");
+        return;
+      }
+      if (check == PlanCheckResult::SWING_REJECTED) {
+        finish(false, moveit_msgs::msg::MoveItErrorCodes::PLANNING_FAILED,
+               "Planning to pose failed: swing range exceeded the limit.");
         return;
       }
 
@@ -402,11 +430,16 @@ private:
       publish_fb("planning", 0.50f);
 
       moveit::planning_interface::MoveGroupInterface::Plan plan;
-      auto plan_res = move_group_->plan(plan);
-      if (cancel_if_needed()) return;
-      
-      if (plan_res != moveit::core::MoveItErrorCode::SUCCESS) {
+      moveit::core::MoveItErrorCode plan_res;
+      const auto check = planWithSwingCheck(plan, plan_res, cancel_if_needed);
+      if (check == PlanCheckResult::CANCELED) return;
+      if (check == PlanCheckResult::PLAN_FAILED) {
         finish(false, plan_res.val, "Planning to joints failed.");
+        return;
+      }
+      if (check == PlanCheckResult::SWING_REJECTED) {
+        finish(false, moveit_msgs::msg::MoveItErrorCodes::PLANNING_FAILED,
+               "Planning to joints failed: swing range exceeded the limit.");
         return;
       }
 
@@ -484,6 +517,17 @@ private:
         finish(false, moveit_msgs::msg::MoveItErrorCodes::FAILURE,
                "Cartesian path planning fraction is below 0.95.");
         return;
+      }
+
+      // computeCartesianPath は決定的なので、再プランせずチェックのみ行う
+      {
+        std::string reason;
+        if (!checkSwingRange(trajectory, reason)) {
+          RCLCPP_ERROR(get_logger(), "Rejected cartesian path: %s", reason.c_str());
+          finish(false, moveit_msgs::msg::MoveItErrorCodes::PLANNING_FAILED,
+                 "Cartesian path planning failed: swing range exceeded the limit.");
+          return;
+        }
       }
 
       //速度、加速度の情報を追加
@@ -688,6 +732,88 @@ private:
       response->message = std::string("Exception: ") + e.what();
       RCLCPP_ERROR(get_logger(), "%s", response->message.c_str());
     }
+  }
+
+  // -------- swing の移動量チェック --------
+
+  // 軌道中の swing_joint が動く幅 [rad] を求める。
+  // 隣り合う点の差を [-π, π] に直して積算した回転量の、最大値 − 最小値。
+  // （値が ±π をまたいで 2π 飛んでも誤検知せず、逆回りで 1 周近く回る軌道は大きな値になる）
+  // swing_joint が軌道に含まれない、または点が 2 未満のときは false を返す。
+  static bool computeSwingRange(const moveit_msgs::msg::RobotTrajectory& traj,
+                                const std::string& joint_name,
+                                double& range, double& start, double& end)
+  {
+    const auto& jt = traj.joint_trajectory;
+    const auto it = std::find(jt.joint_names.begin(), jt.joint_names.end(), joint_name);
+    if (it == jt.joint_names.end() || jt.points.size() < 2) return false;
+    const size_t idx = static_cast<size_t>(std::distance(jt.joint_names.begin(), it));
+
+    double prev = 0.0, cum = 0.0, cum_min = 0.0, cum_max = 0.0;
+    bool first = true;
+    for (const auto& pt : jt.points) {
+      if (idx >= pt.positions.size()) return false;
+      const double v = pt.positions[idx];
+      if (first) {
+        start = v;
+        first = false;
+      } else {
+        cum += std::remainder(v - prev, 2.0 * M_PI);  // [-π, π]
+        cum_min = std::min(cum_min, cum);
+        cum_max = std::max(cum_max, cum);
+      }
+      prev = v;
+    }
+    end = prev;
+    range = cum_max - cum_min;
+    return true;
+  }
+
+  // swing の移動量が上限以内なら true。超えていれば false を返し、reason に理由を入れる。
+  bool checkSwingRange(const moveit_msgs::msg::RobotTrajectory& traj, std::string& reason) const
+  {
+    if (max_swing_range_deg_ <= 0.0) return true;  // チェック無効
+
+    double range, start, end;
+    if (!computeSwingRange(traj, swing_joint_name_, range, start, end)) return true;  // swing を含まない
+
+    const double range_deg = range * 180.0 / M_PI;
+    if (range_deg <= max_swing_range_deg_) {
+      RCLCPP_INFO(get_logger(), "Swing range check OK: %.1f deg (%.1f -> %.1f deg, limit %.1f deg)",
+                  range_deg, start * 180.0 / M_PI, end * 180.0 / M_PI, max_swing_range_deg_);
+      return true;
+    }
+
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "swing range %.1f deg exceeds limit %.1f deg (%s: %.1f -> %.1f deg, %zu points)",
+                  range_deg, max_swing_range_deg_, swing_joint_name_.c_str(),
+                  start * 180.0 / M_PI, end * 180.0 / M_PI, traj.joint_trajectory.points.size());
+    reason = buf;
+    return false;
+  }
+
+  // プランして swing の移動量をチェックする。超えていたら max_replan_attempts 回まで再プランする。
+  // CANCELED のときは cancel_if_needed() がゴールを終了済み。
+  PlanCheckResult planWithSwingCheck(moveit::planning_interface::MoveGroupInterface::Plan& plan,
+                                     moveit::core::MoveItErrorCode& plan_res,
+                                     const std::function<bool()>& cancel_if_needed)
+  {
+    const int total = 1 + std::max(0, max_replan_attempts_);
+    for (int attempt = 1; attempt <= total; ++attempt) {
+      plan = moveit::planning_interface::MoveGroupInterface::Plan();
+      plan_res = move_group_->plan(plan);
+      if (cancel_if_needed()) return PlanCheckResult::CANCELED;
+      if (plan_res != moveit::core::MoveItErrorCode::SUCCESS) return PlanCheckResult::PLAN_FAILED;
+
+      std::string reason;
+      if (checkSwingRange(plan.trajectory_, reason)) return PlanCheckResult::OK;
+
+      RCLCPP_ERROR(get_logger(), "Rejected plan (attempt %d/%d): %s", attempt, total, reason.c_str());
+      if (attempt < total) RCLCPP_WARN(get_logger(), "Replanning...");
+    }
+    RCLCPP_ERROR(get_logger(), "All %d plans exceeded the swing range limit.", total);
+    return PlanCheckResult::SWING_REJECTED;
   }
 
   static bool setStartStateFromPrevRobotTrajectory(
