@@ -7,17 +7,62 @@ from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.actions import ExecuteProcess
 from launch.substitutions import Command, PathJoinSubstitution
+import os
+import yaml
+
+def load_yaml(package_name, file_path):
+    package_path = get_package_share_directory(package_name)
+    absolute_file_path = os.path.join(package_path, file_path)
+
+    try:
+        with open(absolute_file_path, 'r') as file:
+            return yaml.safe_load(file)
+    except EnvironmentError:
+        return None
 
 def generate_launch_description():
+    declare_monitor_enabled_arg = DeclareLaunchArgument(
+        'monitor_enabled', default_value='false',
+        description='Enable robot-state communication monitoring')
+    declare_monitor_type_arg = DeclareLaunchArgument(
+        'monitor_type', default_value='joint_state',
+        description='Monitor type: pose or joint_state (pose supports PoseStamped or Odometry)')
+    declare_monitor_msg_type_arg = DeclareLaunchArgument(
+        'monitor_msg_type', default_value='geometry_msgs/msg/PoseStamped',
+        description='Pose message type: geometry_msgs/msg/PoseStamped or nav_msgs/msg/Odometry')
+    declare_monitor_topic_arg = DeclareLaunchArgument(
+        'monitor_topic', default_value='joint_states',
+        description='Robot-state topic to monitor (relative names follow node namespace)')
+    declare_monitor_timeout_arg = DeclareLaunchArgument(
+        'monitor_timeout', default_value='1.0',
+        description='Communication timeout in seconds')
+    declare_monitor_check_period_arg = DeclareLaunchArgument(
+        'monitor_check_period', default_value='0.1',
+        description='Communication monitor check period in seconds')
+    monitor_parameters = {
+        'monitor_enabled': LaunchConfiguration('monitor_enabled'),
+        'monitor_type': LaunchConfiguration('monitor_type'),
+        'monitor_msg_type': LaunchConfiguration('monitor_msg_type'),
+        'monitor_topic': LaunchConfiguration('monitor_topic'),
+        'monitor_timeout': LaunchConfiguration('monitor_timeout'),
+        'monitor_check_period': LaunchConfiguration('monitor_check_period'),
+    }
     # Get the package directory
     zx200_description_dir = get_package_share_directory('zx200_description')
+    zx200_moveit_config_dir = get_package_share_directory('zx200_moveit_config')
+
+    # Load kinematics.yaml
+    kinematics_yaml = load_yaml('zx200_moveit_config', 'config/kinematics.yaml')
+
+    # straight_navigation_bt = ( '/home/common/ros2-tms-for-construction_ws/src/opera/zx200/zx200_ros2/zx200_straight_navigation/linear_path_controller/straight_navigation.xml' )
+    straight_navigation_bt = ( '/home/zx200/ros2_ws/src/zx200_ros2/zx200_straight_navigation/linear_path_controller/straight_navigation.xml' )
 
     # Declare the launch arguments
     declare_use_sim_time_arg = DeclareLaunchArgument(
         'use_sim_time',
         default_value='false',
         description='Use simulation (Gazebo) clock if true')
-    
+
     declare_robot_description_arg = DeclareLaunchArgument(
         'robot_description',
         default_value=str(zx200_description_dir + '/urdf/' + 'zx200.xacro'),
@@ -47,288 +92,196 @@ def generate_launch_description():
     robot_description_content = Command(['xacro ', LaunchConfiguration('robot_description')])
 
     # Create the zx200_change_pose_action_server node
-    moveit2_change_pose_action_server_node_zx200 = Node(
+    tms_if_moveit_zx200 = Node(
         package='tms_if_for_opera',
-        executable='moveit2_change_pose_action_server',
+        executable='tms_if_moveit_action_server',
         namespace='zx200',
         parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_change_pose_plan_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_change_pose_plan_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_excavate_simple_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_excavate_simple_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_excavate_simple_plan_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_excavate_simple_plan_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_release_simple_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_release_simple_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_level_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_level_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    moveit2_gather_action_server_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='moveit2_gather_action_server',
-        namespace='zx200',
-        parameters=[
-            {'robot_description': robot_description_content},
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'collision_object_record_name': LaunchConfiguration('collision_object_record_name')},
-            {'collision_object_dump_record_name': LaunchConfiguration('collision_object_dump_record_name')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    scene_manager_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='scene_manager',
-        namespace='zx200',
-        parameters=[
-            {'planning_group': LaunchConfiguration('planning_group')},
-            {'other_robots_config': LaunchConfiguration('other_robots_config')},
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_navigate_through_poses_node_zx200 = Node(
-        package='tms_if_for_opera',
-        executable='navigation2_navigate_through_poses',
-        namespace='zx200',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters],
+    )
 
-    navigation2_navigate_anywhere_node_zx200 = Node(
+    excavator_navigate_through_poses_node_zx200 = Node(
         package='tms_if_for_opera',
-        executable='navigation2_navigate_anywhere',
+        executable='excavator_navigate_through_poses',
         namespace='zx200',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])  
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
-    navigation2_follow_waypoints_node_zx200 = Node(
+    excavator_navigate_anywhere_node_zx200 = Node(
         package='tms_if_for_opera',
-        executable='navigation2_follow_waypoints',
+        executable='excavator_navigate_anywhere',
         namespace='zx200',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_navigate_through_poses_node_ic120 = Node(
-        package='tms_if_for_opera',
-        executable='navigation2_navigate_through_poses',
-        namespace='ic120',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_navigate_anywhere_node_ic120 = Node(
-        package='tms_if_for_opera',
-        executable='navigation2_navigate_anywhere',
-        namespace='ic120',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_follow_waypoints_node_ic120 = Node(
-        package='tms_if_for_opera',
-        executable='navigation2_follow_waypoints',
-        namespace='ic120',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    crawlerdump_release_soil_node_ic120 = Node(
-        package='tms_if_for_opera',
-        executable='crawlerdump_release_soil',
-        namespace='ic120',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
-    
-    navigation2_navigate_through_poses_node_mst110cr_2 = Node(
+    excavator_follow_waypoints_node_zx200 = Node(
         package='tms_if_for_opera',
-        executable='navigation2_navigate_through_poses',
+        executable='excavator_follow_waypoints',
+        namespace='zx200',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    excavator_follow_straight_node_zx200 = Node(
+        package='tms_if_for_opera',
+        executable='excavator_follow_straight',
+        namespace='zx200',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')},
+            {'behavior_tree': straight_navigation_bt }, monitor_parameters])
+
+    crawlerdump_navigate_through_poses_node_mst110cr_2 = Node(
+        package='tms_if_for_opera',
+        executable='crawlerdump_navigate_through_poses',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_navigate_anywhere_node_mst110cr_2 = Node(
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    crawlerdump_navigate_anywhere_node_mst110cr_2 = Node(
         package='tms_if_for_opera',
-        executable='navigation2_navigate_anywhere',
+        executable='crawlerdump_navigate_anywhere',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
-    navigation2_follow_waypoints_node_mst110cr_2 = Node(
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    crawlerdump_follow_waypoints_node_mst110cr_2 = Node(
         package='tms_if_for_opera',
-        executable='navigation2_follow_waypoints',
+        executable='crawlerdump_follow_waypoints',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
     crawlerdump_swing_align_to_heading_node_mst110cr_2 = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_swing_align_to_heading',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
     crawlerdump_release_soil_node_mst110cr_2 = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_release_soil',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
     crawlerdump_swing_node_mst110cr_2 = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_swing',
         namespace='mst110cr_2',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
-    navigation2_navigate_through_poses_node_mst2200vd = Node(
+    crawlerdump_navigate_through_poses_node_mst2200vd = Node(
         package='tms_if_for_opera',
-        executable='navigation2_navigate_through_poses',
+        executable='crawlerdump_navigate_through_poses',
         namespace='mst2200vd',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])  
-    
-    navigation2_navigate_anywhere_node_mst2200vd = Node(
-        package='tms_if_for_opera',
-        executable='navigation2_navigate_anywhere',
-        namespace='mst2200vd',
-        parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
-    navigation2_follow_waypoints_node_mst2200vd = Node(
+    crawlerdump_navigate_anywhere_node_mst2200vd = Node(
         package='tms_if_for_opera',
-        executable='navigation2_follow_waypoints',
+        executable='crawlerdump_navigate_anywhere',
         namespace='mst2200vd',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    crawlerdump_follow_waypoints_node_mst2200vd = Node(
+        package='tms_if_for_opera',
+        executable='crawlerdump_follow_waypoints',
+        namespace='mst2200vd',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
     crawlerdump_swing_align_to_heading_node_mst2200vd = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_swing_align_to_heading',
         namespace='mst2200vd',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
-    
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
     crawlerdump_release_soil_node_mst2200vd = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_release_soil',
         namespace='mst2200vd',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ]) 
-    
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
     crawlerdump_swing_node_mst2200vd = Node(
         package='tms_if_for_opera',
         executable='crawlerdump_swing',
         namespace='mst2200vd',
         parameters=[
-            {'use_sim_time': LaunchConfiguration('use_sim_time')}
-        ])
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    bulldozer_blade_node_d37pxi_24 = Node(
+        package='tms_if_for_opera',
+        executable='bulldozer_blade_control',
+        namespace='d37pxi_24',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    bulldozer_navigate_through_poses_node_d37pxi_24 = Node(
+        package='tms_if_for_opera',
+        executable='bulldozer_navigate_through_poses',
+        namespace='d37pxi_24',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    bulldozer_navigate_anywhere_node_d37pxi_24 = Node(
+        package='tms_if_for_opera',
+        executable='bulldozer_navigate_anywhere',
+        namespace='d37pxi_24',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
+
+    bulldozer_follow_waypoints_node_d37pxi_24 = Node(
+        package='tms_if_for_opera',
+        executable='bulldozer_follow_waypoints',
+        namespace='d37pxi_24',
+        parameters=[
+            {'use_sim_time': LaunchConfiguration('use_sim_time')}, monitor_parameters])
 
     # Build the launch description
     ld = LaunchDescription([
+        declare_monitor_enabled_arg,
+        declare_monitor_type_arg,
+        declare_monitor_msg_type_arg,
+        declare_monitor_topic_arg,
+        declare_monitor_timeout_arg,
+        declare_monitor_check_period_arg,
+
         declare_use_sim_time_arg,
         declare_robot_description_arg,
         declare_planning_group_arg,
         declare_collision_object_record_name_arg,
         declare_collision_object_dump_record_name_arg,
         declare_other_robots_config_arg,
-        
-        moveit2_change_pose_action_server_node_zx200,
-        moveit2_change_pose_plan_action_server_node_zx200,
-        moveit2_excavate_simple_action_server_node_zx200,
-        moveit2_excavate_simple_plan_action_server_node_zx200,
-        moveit2_release_simple_action_server_node_zx200,
-        moveit2_level_action_server_node_zx200,
-        moveit2_gather_action_server_node_zx200,
-        scene_manager_node_zx200,
-        navigation2_navigate_through_poses_node_zx200,
-        navigation2_navigate_anywhere_node_zx200,
-        navigation2_follow_waypoints_node_zx200,
 
+        tms_if_moveit_zx200,
+        excavator_navigate_through_poses_node_zx200,
+        excavator_navigate_anywhere_node_zx200,
+        excavator_follow_waypoints_node_zx200,
+        excavator_follow_straight_node_zx200,
 
-        navigation2_navigate_through_poses_node_ic120,
-        navigation2_navigate_anywhere_node_ic120,
-        navigation2_follow_waypoints_node_ic120,
-        crawlerdump_release_soil_node_ic120,
-
-
-        navigation2_navigate_through_poses_node_mst110cr_2,
-        navigation2_navigate_anywhere_node_mst110cr_2,
-        navigation2_follow_waypoints_node_mst110cr_2,
+        crawlerdump_navigate_through_poses_node_mst110cr_2,
+        crawlerdump_navigate_anywhere_node_mst110cr_2,
+        crawlerdump_follow_waypoints_node_mst110cr_2,
         crawlerdump_swing_align_to_heading_node_mst110cr_2,
         crawlerdump_release_soil_node_mst110cr_2,
         crawlerdump_swing_node_mst110cr_2,
 
-        navigation2_navigate_through_poses_node_mst2200vd,
-        navigation2_navigate_anywhere_node_mst2200vd,
-        navigation2_follow_waypoints_node_mst2200vd,
+        crawlerdump_navigate_through_poses_node_mst2200vd,
+        crawlerdump_navigate_anywhere_node_mst2200vd,
+        crawlerdump_follow_waypoints_node_mst2200vd,
         crawlerdump_swing_align_to_heading_node_mst2200vd,
         crawlerdump_release_soil_node_mst2200vd,
         crawlerdump_swing_node_mst2200vd,
-        
+
+        bulldozer_blade_node_d37pxi_24,
+        bulldozer_navigate_through_poses_node_d37pxi_24,
+        bulldozer_navigate_anywhere_node_d37pxi_24,
+        bulldozer_follow_waypoints_node_d37pxi_24,
+
     ])
 
     return ld
