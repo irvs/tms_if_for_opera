@@ -150,7 +150,7 @@ def generate_launch_description():
         declare_collision_object_record_name_arg,
         declare_collision_object_dump_record_name_arg,
         declare_other_robots_config_arg,
-
+        
         tms_if_moveit_zx200,
         excavator_navigate_through_poses_node_zx200,
         excavator_navigate_anywhere_node_zx200,
