@@ -309,12 +309,29 @@ private:
       moveit::planning_interface::MoveGroupInterface::Plan final_plan;
       final_plan.trajectory_ = goal->plan;
 
+      // execute() は軌道が終わるまで戻らないため、その間のキャンセル要求は別スレッドで監視する。
+      // 軌道の開始直前に送った stop() は無視されることがあるので、execute() が戻るまで送り続ける。
+      std::atomic<bool> execution_finished{false};
+      std::thread cancel_watcher([&]() {
+        while (!execution_finished.load()) {
+          if (goal_handle->is_canceling()) {
+            RCLCPP_WARN(get_logger(), "Cancel requested during execution; stopping MoveIt execution");
+            move_group_->stop();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+          }
+        }
+      });
+
       auto exec_res = move_group_->execute(final_plan);
 
-      if (communication_lost_.load()) {
-        cancel_if_needed();
-        return;
-      }
+      execution_finished.store(true);
+      cancel_watcher.join();
+
+      // キャンセルまたは通信途絶で止めた場合は、ここでゴールを終了する
+      if (cancel_if_needed()) return;
+
       if (exec_res != moveit::core::MoveItErrorCode::SUCCESS) {
         finish(false, exec_res.val, "Execute trajectory failed.");
         return;
