@@ -25,19 +25,21 @@ class CommunicationMonitor
 public:
   explicit CommunicationMonitor(rclcpp::Node * node) : node_(node)
   {
-    node_->declare_parameter<bool>("monitor_enabled", false);
-    node_->declare_parameter<std::string>("monitor_type", "pose");
-    node_->declare_parameter<std::string>("monitor_msg_type", "geometry_msgs/msg/PoseStamped");
-    node_->declare_parameter<std::string>("monitor_topic", "");
-    node_->declare_parameter<double>("monitor_timeout", 1.0);
-    node_->declare_parameter<double>("monitor_check_period", 0.1);
+    // automatically_declare_parameters_from_overrides(true) のノードでは、launch から渡した
+    // monitor_* が既に宣言されているため、未宣言のときだけ宣言する
+    declare_if_needed<bool>("monitor_enabled", false);
+    declare_if_needed<std::string>("monitor_type", "pose");
+    declare_if_needed<std::string>("monitor_msg_type", "geometry_msgs/msg/PoseStamped");
+    declare_if_needed<std::string>("monitor_topic", "");
+    declare_if_needed<double>("monitor_timeout", 1.0);
+    declare_if_needed<double>("monitor_check_period", 0.1);
 
     enabled_ = node_->get_parameter("monitor_enabled").as_bool();
     monitor_type_ = node_->get_parameter("monitor_type").as_string();
     message_type_ = node_->get_parameter("monitor_msg_type").as_string();
     topic_ = node_->get_parameter("monitor_topic").as_string();
-    timeout_sec_ = node_->get_parameter("monitor_timeout").as_double();
-    check_period_sec_ = node_->get_parameter("monitor_check_period").as_double();
+    timeout_sec_ = get_number("monitor_timeout");
+    check_period_sec_ = get_number("monitor_check_period");
 
     if (!enabled_) {
       RCLCPP_INFO(node_->get_logger(), "Communication monitoring is disabled");
@@ -94,6 +96,24 @@ public:
   bool enabled() const { return enabled_; }
 
 private:
+  template <typename T>
+  void declare_if_needed(const std::string & name, const T & default_value)
+  {
+    if (!node_->has_parameter(name)) {
+      node_->declare_parameter<T>(name, default_value);
+    }
+  }
+
+  // launch から "1" のように渡すと整数として自動宣言されるため、整数も受け付ける
+  double get_number(const std::string & name) const
+  {
+    const auto param = node_->get_parameter(name);
+    if (param.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {
+      return static_cast<double>(param.as_int());
+    }
+    return param.as_double();
+  }
+
   using Clock = std::chrono::steady_clock;
 
   void mark_received()

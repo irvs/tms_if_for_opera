@@ -244,6 +244,11 @@ private:
   {
 
     executing_ = true;
+    // execute() は途中の return が多いため、どの経路で抜けても executing_ を必ず戻す
+    struct ExecutingGuard {
+      std::atomic<bool>& flag;
+      ~ExecutingGuard() { flag = false; }
+    } executing_guard{executing_};
 
     std::lock_guard<std::mutex> lk(move_group_mtx_);
     RCLCPP_INFO(get_logger(), ">>> Execute thread started");
@@ -751,8 +756,6 @@ private:
 
     // Unknown command
     finish(false, moveit_msgs::msg::MoveItErrorCodes::FAILURE, "Unknown command.");
-
-    executing_ = false;
   }
 
   // -------- Service Handlers --------
@@ -1146,7 +1149,8 @@ private:
 
     if (executing_) {
       response->success = false;
-      // response->message = "Busy: action is executing";
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                           "ApplyPlanningScene rejected: an action is currently executing");
       return;
     }
     std::lock_guard<std::mutex> lk(move_group_mtx_);
